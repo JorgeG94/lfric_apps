@@ -15,6 +15,7 @@
 
 module psykal_lite_mod
 
+  use device_data_mod,              only : device_array, device_to_host
   use field_mod,                    only : field_type, field_proxy_type
   use r_tran_field_mod,             only : r_tran_field_type, r_tran_field_proxy_type
   use integer_field_mod,            only : integer_field_type, integer_field_proxy_type
@@ -60,6 +61,8 @@ contains
   nodes => l_p%vspace%get_nodes( )
 
   mesh => l_p%vspace%get_mesh()
+  ! This loop runs on the CPU
+  call l_p%update_host()
   do cell = 1,mesh%get_last_halo_cell(1)
     map => l_p%vspace%get_cell_dofmap(cell)
     call compute_dof_level_code(l_p%vspace%get_nlayers(),                 &
@@ -70,6 +73,7 @@ contains
                                 nodes                                     &
                                )
   end do
+  call l_p%update_device()
   call l_p%set_dirty()
 
   end subroutine invoke_compute_dof_level_kernel
@@ -193,6 +197,25 @@ contains
     stencil_size =  1 + nfaces_re_h*stencil_depth
     allocate( cell_stencil( stencil_size ) )
 
+    ! This loop runs on the CPU
+    call helmholtz_operator_proxy(1)%update_host()
+    call helmholtz_operator_proxy(2)%update_host()
+    call helmholtz_operator_proxy(3)%update_host()
+    call helmholtz_operator_proxy(4)%update_host()
+    call helmholtz_operator_proxy(5)%update_host()
+    call helmholtz_operator_proxy(6)%update_host()
+    call helmholtz_operator_proxy(7)%update_host()
+    call helmholtz_operator_proxy(8)%update_host()
+    call helmholtz_operator_proxy(9)%update_host()
+    call hb_lumped_inv_proxy%update_host()
+    call u_normalisation_proxy%update_host()
+    call t_normalisation_proxy%update_host()
+    call w2_mask_proxy%update_host()
+    call device_to_host(device_array(div_star_proxy%local_stencil))
+    call device_to_host(device_array(ptheta2v_proxy%local_stencil))
+    call device_to_host(device_array(compound_div_proxy%local_stencil))
+    call device_to_host(device_array(m3_exner_star_proxy%local_stencil))
+    call device_to_host(device_array(p3theta_proxy%local_stencil))
     !$omp parallel default(shared), private(cell, cell_stencil, i, j)
     !$omp do schedule(static)
     do cell=1,mesh%get_last_edge_cell()
@@ -258,6 +281,15 @@ contains
     !$omp end master
     !
     !$omp end parallel
+    call helmholtz_operator_proxy(1)%update_device()
+    call helmholtz_operator_proxy(2)%update_device()
+    call helmholtz_operator_proxy(3)%update_device()
+    call helmholtz_operator_proxy(4)%update_device()
+    call helmholtz_operator_proxy(5)%update_device()
+    call helmholtz_operator_proxy(6)%update_device()
+    call helmholtz_operator_proxy(7)%update_device()
+    call helmholtz_operator_proxy(8)%update_device()
+    call helmholtz_operator_proxy(9)%update_device()
     !
   end subroutine invoke_helmholtz_operator_kernel_type
 
@@ -370,6 +402,23 @@ contains
     stencil_size =  1 + nfaces_re_h*stencil_depth
     allocate( cell_stencil( stencil_size ) )
 
+    ! This loop runs on the CPU
+    call helmholtz_operator_proxy(1)%update_host()
+    call helmholtz_operator_proxy(2)%update_host()
+    call helmholtz_operator_proxy(3)%update_host()
+    call helmholtz_operator_proxy(4)%update_host()
+    call helmholtz_operator_proxy(5)%update_host()
+    call helmholtz_operator_proxy(6)%update_host()
+    call helmholtz_operator_proxy(7)%update_host()
+    call helmholtz_operator_proxy(8)%update_host()
+    call helmholtz_operator_proxy(9)%update_host()
+    call hb_lumped_inv_proxy%update_host()
+    call u_normalisation_proxy%update_host()
+    call w2_mask_proxy%update_host()
+    call device_to_host(device_array(div_star_proxy%local_stencil))
+    call device_to_host(device_array(m3_exner_star_proxy%local_stencil))
+    call device_to_host(device_array(Q32_rho_proxy%local_stencil))
+    call device_to_host(device_array(Q32_theta_proxy%local_stencil))
     !$omp parallel default(shared), private(cell, cell_stencil, i)
     !$omp do schedule(static)
     do cell=1,mesh%get_last_edge_cell()
@@ -425,6 +474,15 @@ contains
     !$omp end master
     !
     !$omp end parallel
+    call helmholtz_operator_proxy(1)%update_device()
+    call helmholtz_operator_proxy(2)%update_device()
+    call helmholtz_operator_proxy(3)%update_device()
+    call helmholtz_operator_proxy(4)%update_device()
+    call helmholtz_operator_proxy(5)%update_device()
+    call helmholtz_operator_proxy(6)%update_device()
+    call helmholtz_operator_proxy(7)%update_device()
+    call helmholtz_operator_proxy(8)%update_device()
+    call helmholtz_operator_proxy(9)%update_device()
     !
   end subroutine invoke_elim_helmholtz_operator_kernel_type
 
@@ -507,6 +565,9 @@ contains
       call source_field_proxy%halo_exchange(depth=stencil_extent)
     end if
     !
+    ! This loop runs on the CPU
+    call target_field_proxy%update_host()
+    call source_field_proxy%update_host()
     do cell=1,mesh_source_field%get_last_edge_cell()
       !
       call prolong_scalar_linear_kernel_code(nlayers, cell_map_source_field(:,:,cell), ncpc_target_field_source_field_x, &
@@ -514,6 +575,7 @@ contains
 stencil_dofmap(:,:,cell), ndf_adspc1_target_field, &
 &undf_adspc1_target_field, map_adspc1_target_field, undf_adspc2_source_field, map_adspc2_source_field(:,cell))
     end do
+    call target_field_proxy%update_device()
     !
     ! Set halos dirty/clean for fields modified in the above loop
     !
@@ -589,6 +651,9 @@ stencil_dofmap(:,:,cell), ndf_adspc1_target_field, &
     !   call source_field_proxy%halo_exchange(depth=1)
     ! end if
     !
+    ! This loop runs on the CPU
+    call target_field_proxy%update_host()
+    call source_field_proxy%update_host()
     do cell=1,mesh_source_field%get_last_edge_cell()
       !
       call prolong_multidata_scalar_kernel_code(nlayers, cell_map_source_field(:,:,cell), ncpc_target_field_source_field_x, &
@@ -596,6 +661,7 @@ stencil_dofmap(:,:,cell), ndf_adspc1_target_field, &
 &target_field_proxy%data, source_field_proxy%data, ndata, ndf_adspc1_target_field, &
 &undf_adspc1_target_field, map_adspc1_target_field, undf_adspc2_source_field, map_adspc2_source_field(:,cell))
     end do
+    call target_field_proxy%update_device()
     !
     ! Set halos dirty/clean for fields modified in the above loop
     !
@@ -673,6 +739,9 @@ stencil_dofmap(:,:,cell), ndf_adspc1_target_field, &
     !
     ! call kernels and communication routines
     !
+    ! This loop runs on the CPU
+    call target_field_proxy%update_host()
+    call source_field_proxy%update_host()
     do cell=loop0_start,loop0_stop
       !
       call restrict_multidata_scalar_kernel_code(nlayers, cell_map_target_field(:,:,cell), ncpc_source_field_target_field_x, &
@@ -680,6 +749,7 @@ stencil_dofmap(:,:,cell), ndf_adspc1_target_field, &
 &source_field_proxy%data, ndata, undf_adspc1_target_field, &
 &map_adspc1_target_field(:,cell), ndf_adspc2_source_field, undf_adspc2_source_field, map_adspc2_source_field)
     end do
+    call target_field_proxy%update_device()
     !
     ! Set halos dirty/clean for fields modified in the above loop
     !
@@ -785,6 +855,10 @@ stencil_dofmap(:,:,cell), ndf_adspc1_target_field, &
       call source_mask_proxy%halo_exchange(depth=stencil_extent)
     end if
     !
+    ! This loop runs on the CPU
+    call target_field_proxy%update_host()
+    call source_field_proxy%update_host()
+    call source_mask_proxy%update_host()
     do cell=1,mesh_source_field%get_last_edge_cell()
       !
       call prolong_multidata_linear_kernel_code(nlayers, cell_map_source_field(:,:,cell), &
@@ -798,6 +872,7 @@ ndata, ndf_adspc1_target_field, &
 map_adspc2_source_field(:,cell), ndf_adspc3_source_mask, &
 &undf_adspc3_source_mask, map_adspc3_source_mask)
     end do
+    call target_field_proxy%update_device()
     !
     ! Set halos dirty/clean for fields modified in the above loop
     !
@@ -884,11 +959,17 @@ map_adspc2_source_field(:,cell), ndf_adspc3_source_mask, &
     loop0_stop = mesh%get_last_edge_cell()
 
     ! Call kernels and communication routines
+    ! This loop runs on the CPU
+    call coarse_increment_proxy%update_host()
+    call coarse_field_in_proxy%update_host()
+    call field_ref_proxy%update_host()
+    call tropopause_level_proxy%update_host()
     do cell = loop0_start, loop0_stop, 1
       call newtonian_nudging_code(nlayers_coarse_increment, coarse_increment_data, coarse_field_in_data, field_ref_data, &
 &dims_vertical_weights, vertical_weights, tropopause_level_data, min_level, max_level, time_weight, ndf_a1_ce_it, undf_a1_ce_it, &
 &map_a1_ce_it(:,cell), ndf_a2_te_ll, undf_a2_te_ll, map_a2_te_ll(:,cell))
     enddo
+    call coarse_increment_proxy%update_device()
 
     ! Set halos dirty/clean for fields modified in the above loop(s)
     call coarse_increment_proxy%set_dirty()
@@ -989,12 +1070,18 @@ map_adspc2_source_field(:,cell), ndf_adspc3_source_mask, &
     if (coarse_field_diff_proxy%is_dirty(depth=spectral_stencil_extent)) then
       call coarse_field_diff_proxy%halo_exchange(depth=spectral_stencil_extent)
     end if
+    ! This loop runs on the CPU
+    call coarse_increment_proxy%update_host()
+    call coarse_field_diff_proxy%update_host()
+    call convolution_weights_proxy%update_host()
+    call tropopause_level_proxy%update_host()
     do cell = loop0_start, loop0_stop, 1
       call convolution_2d_code(nlayers_coarse_increment, coarse_increment_data, coarse_field_diff_data, &
 &coarse_field_diff_stencil_size(cell), coarse_field_diff_stencil_dofmap(:,:,cell), dims_vertical_weights, vertical_weights, &
 &convolution_weights_data, tropopause_level_data, min_level, max_level, time_weight, ndf_a1_ce_it, undf_a1_ce_it, &
 &map_a1_ce_it(:,cell), ndf_a9_cn_ws, undf_a9_cn_ws, map_a9_cn_ws(:,cell), ndf_a2_te_ll, undf_a2_te_ll, map_a2_te_ll(:,cell))
     enddo
+    call coarse_increment_proxy%update_device()
 
     ! Set halos dirty/clean for fields modified in the above loop(s)
     call coarse_increment_proxy%set_dirty()

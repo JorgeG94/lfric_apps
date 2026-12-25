@@ -265,6 +265,14 @@ contains
       map_pid => panel_id_proxy%vspace%get_whole_dofmap()
 
       ! Call column procedure
+      ! This loop runs on the CPU
+      call chi_proxy(1)%update_host()
+      call chi_proxy(2)%update_host()
+      call chi_proxy(3)%update_host()
+      call chi_in_proxy(1)%update_host()
+      call chi_in_proxy(2)%update_host()
+      call chi_in_proxy(3)%update_host()
+      call panel_id_proxy%update_host()
       do cell = 1, chi_proxy(1)%vspace%get_ncell()
         call analytic_orography(                                               &
                 nlayers, ndf_chi, undf_chi, map_chi(:,cell),                   &
@@ -277,6 +285,9 @@ contains
                 panel_id_proxy%data                                            &
         )
       end do
+      call chi_proxy(1)%update_device()
+      call chi_proxy(2)%update_device()
+      call chi_proxy(3)%update_device()
 
     case (orog_init_option_ancil, orog_init_option_start_dump)
 
@@ -340,6 +351,15 @@ contains
         call sfc_alt_proxy%halo_exchange(depth=depth)
       end if
 
+      ! This loop runs on the CPU
+      call chi_proxy(1)%update_host()
+      call chi_proxy(2)%update_host()
+      call chi_proxy(3)%update_host()
+      call chi_in_proxy(1)%update_host()
+      call chi_in_proxy(2)%update_host()
+      call chi_in_proxy(3)%update_host()
+      call panel_id_proxy%update_host()
+      call sfc_alt_proxy%update_host()
       ! Call column procedure
       do cell = 1, chi_proxy(1)%vspace%get_ncell()
         call ancil_orography(                                                  &
@@ -353,6 +373,9 @@ contains
             ndf_sf, undf_sf, map_sf(:,cell), basis_sf_on_chi                   &
         )
       end do
+      call chi_proxy(1)%update_device()
+      call chi_proxy(2)%update_device()
+      call chi_proxy(3)%update_device()
 
       deallocate(basis_sf_on_chi)
 

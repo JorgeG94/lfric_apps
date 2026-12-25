@@ -152,6 +152,16 @@ subroutine invoke_init_remap_on_extended_mesh_kernel_type(remap_weights, remap_i
   cell_start = mesh%get_last_edge_cell() + 1
   cell_end   = mesh%get_last_halo_cell(mesh%get_halo_depth())
 
+  ! This loop runs on the CPU
+  call remap_weights_proxy%update_host()
+  call remap_indices_proxy%update_host()
+  call chi_ext_proxy(1)%update_host()
+  call chi_ext_proxy(2)%update_host()
+  call chi_ext_proxy(3)%update_host()
+  call chi_proxy(1)%update_host()
+  call chi_proxy(2)%update_host()
+  call chi_proxy(3)%update_host()
+  call panel_id_proxy%update_host()
   !$omp parallel default(shared), private(cell)
   !$omp do schedule(static)
   do cell = cell_start, cell_end
@@ -192,6 +202,8 @@ subroutine invoke_init_remap_on_extended_mesh_kernel_type(remap_weights, remap_i
   !$omp end master
   !
   !$omp end parallel
+  call remap_weights_proxy%update_device()
+  call remap_indices_proxy%update_device()
 
   ! Deallocate basis arrays
   deallocate (basis_wchi)
@@ -284,6 +296,12 @@ subroutine invoke_remap_on_extended_mesh_kernel_type(remap_field, field, stencil
   cell_start = mesh%get_last_edge_cell() + 1
   cell_end   = mesh%get_last_halo_cell(halo_compute_depth)
 
+  ! This loop runs on the CPU
+  call remap_field_proxy%update_host()
+  call field_proxy%update_host()
+  call remap_weights_proxy%update_host()
+  call remap_indices_proxy%update_host()
+  call panel_id_proxy%update_host()
   !$omp parallel default(shared), private(cell)
   !$omp do schedule(static)
   do cell = cell_start, cell_end
@@ -317,6 +335,7 @@ subroutine invoke_remap_on_extended_mesh_kernel_type(remap_field, field, stencil
   !$omp end master
   !
   !$omp end parallel
+  call remap_field_proxy%update_device()
 end subroutine invoke_remap_on_extended_mesh_kernel_type
 
 !> @brief Computes X_times_Y into the halo cells. Requires a psykal_lite
@@ -359,9 +378,14 @@ SUBROUTINE invoke_deep_X_times_Y(field_1, field_2, field_3)
   loop_start = 1
   loop_stop = field_1_proxy%vspace%get_last_dof_halo(clean_depth)
   !
+  ! This loop runs on the CPU
+  call field_1_proxy%update_host()
+  call field_2_proxy%update_host()
+  call field_3_proxy%update_host()
   DO df = loop_start, loop_stop
     field_1_proxy%data(df) = field_2_proxy%data(df) * field_3_proxy%data(df)
   END DO
+  call field_1_proxy%update_device()
   !
   ! Set halos dirty/clean for fields modified in the above loop
   !
@@ -413,9 +437,14 @@ SUBROUTINE invoke_deep_X_divideby_Y(field_1, field_2, field_3)
   ! Call kernels and communication routines
   !
   !
+  ! This loop runs on the CPU
+  call field_1_proxy%update_host()
+  call field_2_proxy%update_host()
+  call field_3_proxy%update_host()
   DO df = loop_start, loop_stop
     field_1_proxy%data(df) = field_2_proxy%data(df) / field_3_proxy%data(df)
   END DO
+  call field_1_proxy%update_device()
   !
   ! Set halos dirty/clean for fields modified in the above loop
   !
@@ -491,12 +520,16 @@ SUBROUTINE invoke_deep_shift_mass(mass_shifted, mass_prime)
   !
   ! Call kernels and communication routines
   !
+  ! This loop runs on the CPU
+  call mass_shifted_proxy%update_host()
+  call mass_prime_proxy%update_host()
   DO cell=loop0_start,loop0_stop
     !
     CALL shift_mass_w3_code(nlayers, mass_shifted_proxy%data, mass_prime_proxy%data, &
 &ndf_adspc3_mass_shifted, undf_adspc3_mass_shifted, map_adspc3_mass_shifted(:,cell), &
 &ndf_w3, undf_w3, map_w3(:,cell))
   END DO
+  call mass_shifted_proxy%update_device()
   !
   ! Set halos dirty/clean for fields modified in the above loop
   !
@@ -697,6 +730,21 @@ SUBROUTINE invoke_panel_edge_remap_kernel_type(                                &
   IF (panel_edge_dist_proxy(4)%is_dirty(depth=ffsl_depth)) THEN
     CALL panel_edge_dist_proxy(4)%halo_exchange(depth=ffsl_depth)
   END IF
+  ! This loop runs on the CPU
+  call remapped_in_x_proxy%update_host()
+  call remapped_in_y_proxy%update_host()
+  call field_for_x_ptr_proxy%update_host()
+  call field_for_y_ptr_proxy%update_host()
+  call panel_edge_weights_x_proxy%update_host()
+  call panel_edge_weights_y_proxy%update_host()
+  call panel_edge_indices_x_proxy%update_host()
+  call panel_edge_indices_y_proxy%update_host()
+  call panel_edge_dist_proxy(1)%update_host()
+  call panel_edge_dist_proxy(2)%update_host()
+  call panel_edge_dist_proxy(3)%update_host()
+  call panel_edge_dist_proxy(4)%update_host()
+  call halo_mask_x_proxy%update_host()
+  call halo_mask_y_proxy%update_host()
   DO cell = loop0_start, loop0_stop, 1
     CALL panel_edge_remap_code(nlayers_remapped_in_x, remapped_in_x_data, remapped_in_y_data, field_for_x_ptr_data, &
 &field_for_x_ptr_stencil_size(:,cell), field_for_x_ptr_max_branch_length, field_for_x_ptr_stencil_dofmap(:,:,:,cell), &
@@ -709,6 +757,8 @@ SUBROUTINE invoke_panel_edge_remap_kernel_type(                                &
 &ndf_adspc5_panel_edge_weights_x, undf_adspc5_panel_edge_weights_x, map_adspc5_panel_edge_weights_x(:,cell), &
 &ndf_adspc3_panel_edge_dist, undf_adspc3_panel_edge_dist, map_adspc3_panel_edge_dist(:,cell))
   END DO
+  call remapped_in_x_proxy%update_device()
+  call remapped_in_y_proxy%update_device()
   !
   ! Set halos dirty/clean for fields modified in the above loop
   !
@@ -796,11 +846,17 @@ END SUBROUTINE invoke_panel_edge_remap_kernel_type
     IF (halo_mask_proxy%is_dirty(depth=max_halo_depth)) THEN
       CALL halo_mask_proxy%halo_exchange(depth=max_halo_depth)
     END IF
+    ! This loop runs on the CPU
+    call halo_mask_x_proxy%update_host()
+    call halo_mask_y_proxy%update_host()
+    call halo_mask_proxy%update_host()
     DO cell = loop0_start, loop0_stop, 1
       CALL halo_mask_xy_code(nlayers_halo_mask_x, halo_mask_x_data, halo_mask_y_data, halo_mask_data, &
 &halo_mask_stencil_size(:,cell), halo_mask_max_branch_length, halo_mask_stencil_dofmap(:,:,:,cell), ndf_adspc3_halo_mask_x, &
 &undf_adspc3_halo_mask_x, map_adspc3_halo_mask_x(:,cell))
     END DO
+    call halo_mask_x_proxy%update_device()
+    call halo_mask_y_proxy%update_device()
     !
     ! Set halos dirty/clean for fields modified in the above loop
     !
