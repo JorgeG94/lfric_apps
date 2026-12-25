@@ -858,12 +858,14 @@ contains
     use fs_continuity_mod,                    only: W2, W3, Wtheta
     use dycore_constants_mod,                 only: get_w2_mass_matrix, &
                                                     w2_lagged_damping_layer_matrix
-    use solver_constants_mod,                 only: get_normalisation_r_solver
+    use solver_constants_mod,                 only: get_normalisation_r_solver, &
+                                                    get_cell_neighbours
     use limited_area_constants_mod,           only: get_mask_fv
     use matrix_vector_kernel_mod,             only: matrix_vector_kernel_type
     use dg_inc_matrix_vector_kernel_mod,       only: dg_inc_matrix_vector_kernel_type
-    use psykal_lite_mod,                      only: invoke_helmholtz_operator_kernel_type, &
-                                                    invoke_elim_helmholtz_operator_kernel_type
+    use helmholtz_operator_cells_kernel_mod,  only: helmholtz_operator_cells_kernel_type
+    use elim_helmholtz_operator_cells_kernel_mod, &
+                                              only: elim_helmholtz_operator_cells_kernel_type
     use boundaries_config_mod,                only: limited_area
     use sci_operator_algebra_kernel_mod,      only: operator_setval_x_kernel_type
     use mesh_mod,                             only: mesh_type
@@ -896,6 +898,7 @@ contains
     type(r_solver_field_type)              :: rsol_w2_mask
     type(field_type),              pointer :: w2_mask
     type(r_solver_operator_type)           :: m2_r_solver
+    type(r_solver_field_type),     pointer :: neighbours
 
     ! For continuous fields the default looping depth is to the depth 1 halo
     ! and so for any fields that are accessed with a stencil the halo_depth
@@ -1010,32 +1013,40 @@ contains
            ! Create dummy mask arrays with 1 in every entry
            call invoke( setval_c(rsol_w2_mask, 1.0_r_solver) )
          end if
+         neighbours => get_cell_neighbours(mesh)
          if ( eliminate_variables == eliminate_variables_analytic ) then
-           call invoke_elim_helmholtz_operator_kernel_type(                         &
+           call invoke( elim_helmholtz_operator_cells_kernel_type(                  &
                                                        Helmholtz_operator(:,level), &
                                                        Hb_lumped_inv(level),        &
                                                        req_stencil_depth,           &
                                                        u_normalisation,             &
+                                                       req_stencil_depth,           &
+                                                       rsol_w2_mask,                &
+                                                       req_stencil_depth,           &
                                                        div_star(level),             &
                                                        m3_exner_star(level),        &
                                                        eliminated_q32_rho(level),   &
                                                        eliminated_q32_theta(level), &
-                                                       rsol_w2_mask,                &
-                                                       tau_u_dt_cp, tau_r_dt, tau_t_dt)
+                                                       neighbours,                  &
+                                                       tau_u_dt_cp, tau_r_dt, tau_t_dt) )
 
          else
-           call invoke_helmholtz_operator_kernel_type( Helmholtz_operator(:,level), &
+           call invoke( helmholtz_operator_cells_kernel_type(                       &
+                                                       Helmholtz_operator(:,level), &
                                                        Hb_lumped_inv(level),        &
                                                        req_stencil_depth,           &
                                                        u_normalisation,             &
-                                                       div_star(level),             &
+                                                       req_stencil_depth,           &
+                                                       rsol_w2_mask,                &
+                                                       req_stencil_depth,           &
                                                        t_normalisation,             &
+                                                       div_star(level),             &
                                                        ptheta2v(level),             &
                                                        compound_div(level),         &
                                                        m3_exner_star(level),        &
                                                        p3theta(level),              &
-                                                       rsol_w2_mask,                &
-                                                       tau_u_dt_cp, tau_t_dt, tau_r_dt)
+                                                       neighbours,                  &
+                                                       tau_u_dt_cp, tau_t_dt, tau_r_dt) )
          end if
        end if
 
@@ -1079,7 +1090,7 @@ contains
 
     end do ! end of multigrid levels loop
 
-    nullify( mesh, m2, u_normalisation, t_normalisation, w2_mask )
+    nullify( mesh, m2, u_normalisation, t_normalisation, w2_mask, neighbours )
     if ( LPROF ) call stop_timing( id, 'dynamics.compute_helmholtz_operators' )
 
   end subroutine compute_helmholtz_operators

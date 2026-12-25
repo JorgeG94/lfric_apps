@@ -15,7 +15,6 @@
 
 module psykal_lite_mod
 
-  use device_data_mod,              only : device_array, device_to_host
   use field_mod,                    only : field_type, field_proxy_type
   use r_tran_field_mod,             only : r_tran_field_type, r_tran_field_proxy_type
   use integer_field_mod,            only : integer_field_type, integer_field_proxy_type
@@ -78,413 +77,37 @@ contains
 
   end subroutine invoke_compute_dof_level_kernel
 
-  !----------------------------------------------------------------------------
-  ! This requires a stencil of horizontal cells for the operators
-  ! see PSyclone #1103: https://github.com/stfc/PSyclone/issues/1103
-  ! The LFRic infrastructure for this will be introduced in #2532
-  subroutine invoke_helmholtz_operator_kernel_type(helmholtz_operator, hb_lumped_inv, stencil_depth, u_normalisation, div_star, &
-                                                   t_normalisation, ptheta2v, compound_div, m3_exner_star, p3theta, w2_mask, &
-                                                   tau_u_dt_cp, tau_t_dt, tau_r_dt)
-    use helmholtz_operator_kernel_mod, only: helmholtz_operator_code
-    use mesh_mod, only: mesh_type
-    use stencil_2d_dofmap_mod, only: stencil_2d_cross
-    use stencil_2d_dofmap_mod, only: stencil_2d_dofmap_type
-    use reference_element_mod, only: reference_element_type
-    implicit none
-
-    type(r_solver_field_type), intent(in) :: helmholtz_operator(9)
-    type(r_solver_field_type), intent(in) ::  hb_lumped_inv, u_normalisation, t_normalisation, w2_mask
-    type(r_solver_operator_type), intent(in) :: div_star, ptheta2v, compound_div, m3_exner_star, p3theta
-    real(kind=r_solver), intent(in) :: tau_u_dt_cp, tau_t_dt, tau_r_dt
-    integer(kind=i_def), intent(in) :: stencil_depth
-    integer(kind=i_def) :: stencil_size
-    integer(kind=i_def) :: cell
-    integer(kind=i_def) :: nlayers
-    type(r_solver_operator_proxy_type) :: div_star_proxy, ptheta2v_proxy, compound_div_proxy, m3_exner_star_proxy, p3theta_proxy
-    type(r_solver_field_proxy_type) :: helmholtz_operator_proxy(9)
-    type(r_solver_field_proxy_type) :: hb_lumped_inv_proxy, u_normalisation_proxy, t_normalisation_proxy, &
-                           w2_mask_proxy
-    integer(kind=i_def), pointer :: map_w2(:,:) => null(), map_w3(:,:) => null(), map_wtheta(:,:) => null()
-    integer(kind=i_def) :: ndf_w3, undf_w3, ndf_w2, undf_w2, ndf_wtheta, undf_wtheta
-    type(mesh_type), pointer :: mesh => null()
-    INTEGER(KIND=i_def) :: hb_lumped_inv_max_branch_length
-    integer(kind=i_def), pointer :: hb_lumped_inv_stencil_sizes(:,:) => null()
-    integer(kind=i_def), pointer :: hb_lumped_inv_stencil_dofmap(:,:,:,:) => null()
-    type(stencil_2d_dofmap_type), pointer :: hb_lumped_inv_stencil_map => null()
-    integer(kind=i_def) :: i,j
-    integer(kind=i_def), allocatable :: cell_stencil(:)
-    integer(kind=i_def) :: nfaces_re_h
-    class(reference_element_type), pointer :: reference_element => null()
-    !
-    ! Initialise field and/or operator proxies
-    !
-    helmholtz_operator_proxy(1) = helmholtz_operator(1)%get_proxy()
-    helmholtz_operator_proxy(2) = helmholtz_operator(2)%get_proxy()
-    helmholtz_operator_proxy(3) = helmholtz_operator(3)%get_proxy()
-    helmholtz_operator_proxy(4) = helmholtz_operator(4)%get_proxy()
-    helmholtz_operator_proxy(5) = helmholtz_operator(5)%get_proxy()
-    helmholtz_operator_proxy(6) = helmholtz_operator(6)%get_proxy()
-    helmholtz_operator_proxy(7) = helmholtz_operator(7)%get_proxy()
-    helmholtz_operator_proxy(8) = helmholtz_operator(8)%get_proxy()
-    helmholtz_operator_proxy(9) = helmholtz_operator(9)%get_proxy()
-    hb_lumped_inv_proxy = hb_lumped_inv%get_proxy()
-    u_normalisation_proxy = u_normalisation%get_proxy()
-    div_star_proxy = div_star%get_proxy()
-    t_normalisation_proxy = t_normalisation%get_proxy()
-    ptheta2v_proxy = ptheta2v%get_proxy()
-    compound_div_proxy = compound_div%get_proxy()
-    m3_exner_star_proxy = m3_exner_star%get_proxy()
-    p3theta_proxy = p3theta%get_proxy()
-    w2_mask_proxy = w2_mask%get_proxy()
-    !
-    ! Initialise number of layers
-    !
-    nlayers = helmholtz_operator_proxy(1)%vspace%get_nlayers()
-    !
-    ! Create a mesh object
-    !
-    mesh => helmholtz_operator_proxy(1)%vspace%get_mesh()
-    !
-    ! Initialise stencil dofmaps
-    !
-    hb_lumped_inv_stencil_map => hb_lumped_inv_proxy%vspace%get_stencil_2D_dofmap(STENCIL_2D_CROSS,stencil_depth)
-    hb_lumped_inv_max_branch_length = stencil_depth + 1
-    hb_lumped_inv_stencil_dofmap => hb_lumped_inv_stencil_map%get_whole_dofmap()
-    hb_lumped_inv_stencil_sizes => hb_lumped_inv_stencil_map%get_stencil_sizes()
-    !
-    ! Look-up dofmaps for each function space
-    !
-    map_w3 => helmholtz_operator_proxy(1)%vspace%get_whole_dofmap()
-    map_w2 => hb_lumped_inv_proxy%vspace%get_whole_dofmap()
-    map_wtheta => t_normalisation_proxy%vspace%get_whole_dofmap()
-    !
-    ! Initialise number of DoFs for w3
-    !
-    ndf_w3 = helmholtz_operator_proxy(1)%vspace%get_ndf()
-    undf_w3 = helmholtz_operator_proxy(1)%vspace%get_undf()
-    !
-    ! Initialise number of DoFs for w2
-    !
-    ndf_w2 = hb_lumped_inv_proxy%vspace%get_ndf()
-    undf_w2 = hb_lumped_inv_proxy%vspace%get_undf()
-    !
-    ! Initialise number of DoFs for wtheta
-    !
-    ndf_wtheta = t_normalisation_proxy%vspace%get_ndf()
-    undf_wtheta = t_normalisation_proxy%vspace%get_undf()
-    !
-    ! Call kernels and communication routines
-    !
-    if (hb_lumped_inv_proxy%is_dirty(depth=1)) then
-      call hb_lumped_inv_proxy%halo_exchange(depth=1)
-    end if
-    if (u_normalisation_proxy%is_dirty(depth=1)) then
-      call u_normalisation_proxy%halo_exchange(depth=1)
-    end if
-    if (t_normalisation_proxy%is_dirty(depth=1)) then
-      call t_normalisation_proxy%halo_exchange(depth=1)
-    end if
-    if (w2_mask_proxy%is_dirty(depth=1)) then
-      call w2_mask_proxy%halo_exchange(depth=1)
-    end if
-    !
-    ! Get the reference element and query its properties
-    !
-    reference_element => mesh%get_reference_element()
-    nfaces_re_h = reference_element%get_number_horizontal_faces()
-    !
-    ! Create cell stencil of the correct size
-    stencil_size =  1 + nfaces_re_h*stencil_depth
-    allocate( cell_stencil( stencil_size ) )
-
-    ! This loop runs on the CPU
-    call helmholtz_operator_proxy(1)%update_host()
-    call helmholtz_operator_proxy(2)%update_host()
-    call helmholtz_operator_proxy(3)%update_host()
-    call helmholtz_operator_proxy(4)%update_host()
-    call helmholtz_operator_proxy(5)%update_host()
-    call helmholtz_operator_proxy(6)%update_host()
-    call helmholtz_operator_proxy(7)%update_host()
-    call helmholtz_operator_proxy(8)%update_host()
-    call helmholtz_operator_proxy(9)%update_host()
-    call hb_lumped_inv_proxy%update_host()
-    call u_normalisation_proxy%update_host()
-    call t_normalisation_proxy%update_host()
-    call w2_mask_proxy%update_host()
-    call device_to_host(device_array(div_star_proxy%local_stencil))
-    call device_to_host(device_array(ptheta2v_proxy%local_stencil))
-    call device_to_host(device_array(compound_div_proxy%local_stencil))
-    call device_to_host(device_array(m3_exner_star_proxy%local_stencil))
-    call device_to_host(device_array(p3theta_proxy%local_stencil))
-    !$omp parallel default(shared), private(cell, cell_stencil, i, j)
-    !$omp do schedule(static)
-    do cell=1,mesh%get_last_edge_cell()
-      !
-      ! Populate cell_stencil array used for operators
-      ! (this is the id of each cell in the stencil)
-      cell_stencil(:) = 0
-      cell_stencil(1) = cell
-      j=0
-      do i = 1,nfaces_re_h
-        if (mesh%get_cell_next(i, cell) /= 0)then
-          j=j+1
-          cell_stencil(j+1) = mesh%get_cell_next(i, cell)
-        end if
-      end do
-      call helmholtz_operator_code(stencil_size,                     &
-                                   cell_stencil, nlayers,            &
-                                   helmholtz_operator_proxy(1)%data, &
-                                   helmholtz_operator_proxy(2)%data, &
-                                   helmholtz_operator_proxy(3)%data, &
-                                   helmholtz_operator_proxy(4)%data, &
-                                   helmholtz_operator_proxy(5)%data, &
-                                   helmholtz_operator_proxy(6)%data, &
-                                   helmholtz_operator_proxy(7)%data, &
-                                   helmholtz_operator_proxy(8)%data, &
-                                   helmholtz_operator_proxy(9)%data, &
-                                   hb_lumped_inv_proxy%data, &
-                                   hb_lumped_inv_stencil_sizes(:,cell), &
-                                   hb_lumped_inv_max_branch_length,  &
-                                   hb_lumped_inv_stencil_dofmap(:,:,:,cell), &
-                                   u_normalisation_proxy%data, &
-                                   div_star_proxy%ncell_3d, &
-                                   div_star_proxy%local_stencil, &
-                                   t_normalisation_proxy%data, &
-                                   ptheta2v_proxy%ncell_3d, &
-                                   ptheta2v_proxy%local_stencil, &
-                                   compound_div_proxy%ncell_3d, &
-                                   compound_div_proxy%local_stencil, &
-                                   m3_exner_star_proxy%ncell_3d, &
-                                   m3_exner_star_proxy%local_stencil, &
-                                   p3theta_proxy%ncell_3d, &
-                                   p3theta_proxy%local_stencil, &
-                                   w2_mask_proxy%data, &
-                                   tau_u_dt_cp, tau_t_dt, tau_r_dt, &
-                                   ndf_w3, undf_w3, map_w3(:,cell), &
-                                   ndf_w2, undf_w2, map_w2(:,cell), &
-                                   ndf_wtheta, undf_wtheta, map_wtheta(:,cell))
-    end do
-    !$omp end do
-    !
-    ! Set halos dirty/clean for fields modified in the above loop
-    !
-    !$omp master
-    call helmholtz_operator_proxy(1)%set_dirty()
-    call helmholtz_operator_proxy(2)%set_dirty()
-    call helmholtz_operator_proxy(3)%set_dirty()
-    call helmholtz_operator_proxy(4)%set_dirty()
-    call helmholtz_operator_proxy(5)%set_dirty()
-    call helmholtz_operator_proxy(6)%set_dirty()
-    call helmholtz_operator_proxy(7)%set_dirty()
-    call helmholtz_operator_proxy(8)%set_dirty()
-    call helmholtz_operator_proxy(9)%set_dirty()
-    !$omp end master
-    !
-    !$omp end parallel
-    call helmholtz_operator_proxy(1)%update_device()
-    call helmholtz_operator_proxy(2)%update_device()
-    call helmholtz_operator_proxy(3)%update_device()
-    call helmholtz_operator_proxy(4)%update_device()
-    call helmholtz_operator_proxy(5)%update_device()
-    call helmholtz_operator_proxy(6)%update_device()
-    call helmholtz_operator_proxy(7)%update_device()
-    call helmholtz_operator_proxy(8)%update_device()
-    call helmholtz_operator_proxy(9)%update_device()
-    !
-  end subroutine invoke_helmholtz_operator_kernel_type
-
-  !----------------------------------------------------------------------------
-  ! This requires a stencil of horizontal cells for the operators
-  ! see PSyclone #1103: https://github.com/stfc/PSyclone/issues/1103
-  ! The LFRic infrastructure for this will be introduced in #2532
-  subroutine invoke_elim_helmholtz_operator_kernel_type(helmholtz_operator, hb_lumped_inv, stencil_depth, &
-                                                   u_normalisation, div_star, &
-                                                   m3_exner_star, Q32_rho, Q32_theta, &
-                                                   w2_mask, &
-                                                   tau_u_dt_cp, tau_r_dt, tau_t_dt)
-    use elim_helmholtz_operator_kernel_mod, only: elim_helmholtz_operator_code
-    use mesh_mod, only: mesh_type
-    use stencil_dofmap_mod, only: stencil_cross
-    use stencil_dofmap_mod, only: stencil_dofmap_type
-    use reference_element_mod, only: reference_element_type
+  !> @brief Fills a field with the numbers of the cells next to each cell
+  !> @param[in] neighbours  Field on a 2D mesh with a value for each side
+  !> @param[in] mesh        The mesh, or its 2D version: the numbers are the same
+  subroutine invoke_cell_neighbours(neighbours, mesh)
 
     implicit none
 
-    type(r_solver_field_type), intent(in) :: helmholtz_operator(9)
-    type(r_solver_field_type), intent(in) :: hb_lumped_inv, u_normalisation, w2_mask
-    type(r_solver_operator_type), intent(in) :: div_star, m3_exner_star, Q32_rho, Q32_theta
-    real(kind=r_solver), intent(in) :: tau_u_dt_cp, tau_r_dt, tau_t_dt
-    integer(kind=i_def), intent(in) :: stencil_depth
-    integer(kind=i_def) :: stencil_size
-    integer(kind=i_def) :: cell
-    integer(kind=i_def) :: nlayers
-    type(r_solver_operator_proxy_type) :: div_star_proxy, m3_exner_star_proxy, Q32_rho_proxy, Q32_theta_proxy
-    type(r_solver_field_proxy_type) :: helmholtz_operator_proxy(9)
-    type(r_solver_field_proxy_type) :: hb_lumped_inv_proxy, u_normalisation_proxy, &
-                           w2_mask_proxy
-    integer(kind=i_def), pointer :: map_w2(:,:) => null(), map_w3(:,:) => null()
-    integer(kind=i_def) :: ndf_w3, undf_w3, ndf_w2, undf_w2
-    type(mesh_type), pointer :: mesh => null()
-    integer(kind=i_def) :: hb_lumped_inv_stencil_size
-    integer(kind=i_def), pointer :: hb_lumped_inv_stencil_dofmap(:,:,:) => null()
-    type(stencil_dofmap_type), pointer :: hb_lumped_inv_stencil_map => null()
-    integer(kind=i_def) :: i
-    integer(kind=i_def), allocatable :: cell_stencil(:)
-    integer(kind=i_def) :: nfaces_re_h
-    class(reference_element_type), pointer :: reference_element => null()
-    !
-    ! Initialise field and/or operator proxies
-    !
-    helmholtz_operator_proxy(1) = helmholtz_operator(1)%get_proxy()
-    helmholtz_operator_proxy(2) = helmholtz_operator(2)%get_proxy()
-    helmholtz_operator_proxy(3) = helmholtz_operator(3)%get_proxy()
-    helmholtz_operator_proxy(4) = helmholtz_operator(4)%get_proxy()
-    helmholtz_operator_proxy(5) = helmholtz_operator(5)%get_proxy()
-    helmholtz_operator_proxy(6) = helmholtz_operator(6)%get_proxy()
-    helmholtz_operator_proxy(7) = helmholtz_operator(7)%get_proxy()
-    helmholtz_operator_proxy(8) = helmholtz_operator(8)%get_proxy()
-    helmholtz_operator_proxy(9) = helmholtz_operator(9)%get_proxy()
-    hb_lumped_inv_proxy = hb_lumped_inv%get_proxy()
-    u_normalisation_proxy = u_normalisation%get_proxy()
-    div_star_proxy = div_star%get_proxy()
-    m3_exner_star_proxy = m3_exner_star%get_proxy()
-    Q32_rho_proxy = Q32_rho%get_proxy()
-    Q32_theta_proxy = Q32_theta%get_proxy()
-    w2_mask_proxy = w2_mask%get_proxy()
-    !
-    ! Initialise number of layers
-    !
-    nlayers = helmholtz_operator_proxy(1)%vspace%get_nlayers()
-    !
-    ! Create a mesh object
-    !
-    mesh => helmholtz_operator_proxy(1)%vspace%get_mesh()
-    !
-    ! Initialise stencil dofmaps
-    !
-    hb_lumped_inv_stencil_map => hb_lumped_inv_proxy%vspace%get_stencil_dofmap(STENCIL_CROSS,stencil_depth)
-    hb_lumped_inv_stencil_dofmap => hb_lumped_inv_stencil_map%get_whole_dofmap()
-    hb_lumped_inv_stencil_size = hb_lumped_inv_stencil_map%get_size()
-    !
-    ! Look-up dofmaps for each function space
-    !
-    map_w3 => helmholtz_operator_proxy(1)%vspace%get_whole_dofmap()
-    map_w2 => hb_lumped_inv_proxy%vspace%get_whole_dofmap()
-    !
-    ! Initialise number of DoFs for w3
-    !
-    ndf_w3 = helmholtz_operator_proxy(1)%vspace%get_ndf()
-    undf_w3 = helmholtz_operator_proxy(1)%vspace%get_undf()
-    !
-    ! Initialise number of DoFs for w2
-    !
-    ndf_w2 = hb_lumped_inv_proxy%vspace%get_ndf()
-    undf_w2 = hb_lumped_inv_proxy%vspace%get_undf()
-    !
-    ! Call kernels and communication routines
-    !
-    if (hb_lumped_inv_proxy%is_dirty(depth=1)) then
-      call hb_lumped_inv_proxy%halo_exchange(depth=1)
-    end if
-    if (u_normalisation_proxy%is_dirty(depth=1)) then
-      call u_normalisation_proxy%halo_exchange(depth=1)
-    end if
-    if (w2_mask_proxy%is_dirty(depth=1)) then
-      call w2_mask_proxy%halo_exchange(depth=1)
-    end if
-    !
-    ! Get the reference element and query its properties
-    !
-    reference_element => mesh%get_reference_element()
-    nfaces_re_h = reference_element%get_number_horizontal_faces()
-    !
-    ! Create cell stencil of the correct size
-    stencil_size =  1 + nfaces_re_h*stencil_depth
-    allocate( cell_stencil( stencil_size ) )
+    type(r_solver_field_type), intent(in) :: neighbours
+    type(mesh_type),           intent(in) :: mesh
+
+    type(r_solver_field_proxy_type) :: neighbours_proxy
+    integer(kind=i_def), pointer    :: map(:,:)
+    integer(kind=i_def)             :: cell, side, nsides
+
+    neighbours_proxy = neighbours%get_proxy()
+    map => neighbours_proxy%vspace%get_whole_dofmap()
+    nsides = neighbours_proxy%vspace%get_ndata()
 
     ! This loop runs on the CPU
-    call helmholtz_operator_proxy(1)%update_host()
-    call helmholtz_operator_proxy(2)%update_host()
-    call helmholtz_operator_proxy(3)%update_host()
-    call helmholtz_operator_proxy(4)%update_host()
-    call helmholtz_operator_proxy(5)%update_host()
-    call helmholtz_operator_proxy(6)%update_host()
-    call helmholtz_operator_proxy(7)%update_host()
-    call helmholtz_operator_proxy(8)%update_host()
-    call helmholtz_operator_proxy(9)%update_host()
-    call hb_lumped_inv_proxy%update_host()
-    call u_normalisation_proxy%update_host()
-    call w2_mask_proxy%update_host()
-    call device_to_host(device_array(div_star_proxy%local_stencil))
-    call device_to_host(device_array(m3_exner_star_proxy%local_stencil))
-    call device_to_host(device_array(Q32_rho_proxy%local_stencil))
-    call device_to_host(device_array(Q32_theta_proxy%local_stencil))
-    !$omp parallel default(shared), private(cell, cell_stencil, i)
-    !$omp do schedule(static)
-    do cell=1,mesh%get_last_edge_cell()
-      !
-      ! Populate cell_stencil array used for operators
-      ! (this is the id of each cell in the stencil)
-      cell_stencil(1) = cell
-      do i = 1,nfaces_re_h
-        cell_stencil(i+1) = mesh%get_cell_next(i, cell)
+    call neighbours_proxy%update_host()
+    do cell = 1, mesh%get_last_edge_cell()
+      do side = 1, nsides
+        neighbours_proxy%data(map(1,cell)+side-1) = &
+            real( mesh%get_cell_next(side, cell), r_solver )
       end do
-      call elim_helmholtz_operator_code(stencil_size,                &
-                                   cell_stencil, nlayers,            &
-                                   helmholtz_operator_proxy(1)%data, &
-                                   helmholtz_operator_proxy(2)%data, &
-                                   helmholtz_operator_proxy(3)%data, &
-                                   helmholtz_operator_proxy(4)%data, &
-                                   helmholtz_operator_proxy(5)%data, &
-                                   helmholtz_operator_proxy(6)%data, &
-                                   helmholtz_operator_proxy(7)%data, &
-                                   helmholtz_operator_proxy(8)%data, &
-                                   helmholtz_operator_proxy(9)%data, &
-                                   hb_lumped_inv_proxy%data, &
-                                   hb_lumped_inv_stencil_size, &
-                                   hb_lumped_inv_stencil_dofmap(:,:,cell), &
-                                   u_normalisation_proxy%data, &
-                                   div_star_proxy%ncell_3d, &
-                                   div_star_proxy%local_stencil, &
-                                   m3_exner_star_proxy%ncell_3d, &
-                                   m3_exner_star_proxy%local_stencil, &
-                                   Q32_rho_proxy%ncell_3d, &
-                                   Q32_rho_proxy%local_stencil, &
-                                   Q32_theta_proxy%ncell_3d, &
-                                   Q32_theta_proxy%local_stencil, &
-                                   w2_mask_proxy%data, &
-                                   tau_u_dt_cp, tau_r_dt, tau_t_dt, &
-                                   ndf_w3, undf_w3, map_w3(:,cell), &
-                                   ndf_w2, undf_w2, map_w2(:,cell))
     end do
-    !$omp end do
-    !
-    ! Set halos dirty/clean for fields modified in the above loop
-    !
-    !$omp master
-    call helmholtz_operator_proxy(1)%set_dirty()
-    call helmholtz_operator_proxy(2)%set_dirty()
-    call helmholtz_operator_proxy(3)%set_dirty()
-    call helmholtz_operator_proxy(4)%set_dirty()
-    call helmholtz_operator_proxy(5)%set_dirty()
-    call helmholtz_operator_proxy(6)%set_dirty()
-    call helmholtz_operator_proxy(7)%set_dirty()
-    call helmholtz_operator_proxy(8)%set_dirty()
-    call helmholtz_operator_proxy(9)%set_dirty()
-    !$omp end master
-    !
-    !$omp end parallel
-    call helmholtz_operator_proxy(1)%update_device()
-    call helmholtz_operator_proxy(2)%update_device()
-    call helmholtz_operator_proxy(3)%update_device()
-    call helmholtz_operator_proxy(4)%update_device()
-    call helmholtz_operator_proxy(5)%update_device()
-    call helmholtz_operator_proxy(6)%update_device()
-    call helmholtz_operator_proxy(7)%update_device()
-    call helmholtz_operator_proxy(8)%update_device()
-    call helmholtz_operator_proxy(9)%update_device()
-    !
-  end subroutine invoke_elim_helmholtz_operator_kernel_type
+    call neighbours_proxy%update_device()
+
+    call neighbours_proxy%set_dirty()
+
+  end subroutine invoke_cell_neighbours
 
 !-------------------------------------------------------------------------------
 !> Routine to perform higher-order reconstruction of a field on a fine mesh to

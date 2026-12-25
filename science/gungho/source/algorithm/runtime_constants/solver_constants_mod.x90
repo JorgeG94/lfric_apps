@@ -19,6 +19,7 @@ module solver_constants_mod
   use sci_geometric_constants_mod,        only: get_coordinates,               &
                                                 get_panel_id
   use sci_fem_constants_mod,              only: get_qr_fe
+  use extrusion_mod,                      only: TWOD
   use field_mod,                          only: field_type
   use fs_continuity_mod,                  only: W2, W3, Wtheta
   use function_space_collection_mod,      only: function_space_collection
@@ -54,6 +55,7 @@ module solver_constants_mod
   ! ========================================================================== !
   ! Geometric objects
   type(inventory_by_mesh_type) :: detj_at_w3_r_solver_inventory
+  type(inventory_by_mesh_type) :: cell_neighbours_inventory
 
   ! Mass matrices and inverses
   type(inventory_by_mesh_type), target :: mm_w3_inv_r_solver_inventory
@@ -83,6 +85,7 @@ module solver_constants_mod
   public :: get_normalisation
   public :: get_normalisation_r_solver
   public :: get_detj_at_w3_r_solver
+  public :: get_cell_neighbours
   public :: get_w2_mass_matrix_r_solver
   public :: get_im3_div_r_solver
 
@@ -158,6 +161,47 @@ contains
     call detj_at_w3_r_solver_inventory%get_field(mesh, detj_r_solver)
 
   end function get_detj_at_w3_r_solver
+
+  !> @brief Returns the numbers of the cells next to each cell
+  !> @details The field has one level and four values for each cell: the cells
+  !!          to the west, south, east and north, or 0 where there is none.
+  !!          Kernels use it to read operators in neighbouring cells, for which
+  !!          PSyclone has no stencils (issue #1103). It is not an integer
+  !!          field because such kernels can only have real ones.
+  !> @param[in] mesh    Mesh to get the object for
+  !> @return The field of cell numbers
+  function get_cell_neighbours(mesh) result(neighbours)
+
+    use psykal_lite_mod, only: invoke_cell_neighbours
+
+    implicit none
+
+    type(mesh_type),           intent(in) :: mesh
+
+    integer(kind=i_def),        parameter :: nfaces_h = 4
+    type(r_solver_field_type),    pointer :: neighbours
+    type(mesh_type),              pointer :: twod_mesh
+    type(function_space_type),    pointer :: fs
+    integer(tik)                          :: id
+
+    if (.not. cell_neighbours_inventory%is_initialised()) then
+      call cell_neighbours_inventory%initialise(name='cell_neighbours')
+    end if
+
+    if (.not. cell_neighbours_inventory%paired_object_exists(mesh%get_id())) then
+      if ( LPROF ) call start_timing( id, 'runtime_constants.solver' )
+
+      twod_mesh => mesh_collection%get_mesh(mesh, TWOD)
+      fs => function_space_collection%get_fs(twod_mesh, 0, 0, W3, nfaces_h)
+      call cell_neighbours_inventory%add_field(neighbours, fs, mesh)
+      call invoke_cell_neighbours(neighbours, mesh)
+
+      if ( LPROF ) call stop_timing( id, 'runtime_constants.solver' )
+    end if
+
+    call cell_neighbours_inventory%get_field(mesh, neighbours)
+
+  end function get_cell_neighbours
 
   ! ========================================================================== !
   ! GETTERS FOR R_SOLVER FORMS OF MASS MATRICES
@@ -592,6 +636,7 @@ contains
     call mm_wtheta_r_solver_inventory%clear()
     call mm_w3_inv_r_solver_inventory%clear()
     call detj_at_w3_r_solver_inventory%clear()
+    call cell_neighbours_inventory%clear()
     call im3_div_r_solver_inventory%clear()
     call w2_normalisation_r_solver_inventory%clear()
     call wt_normalisation_r_solver_inventory%clear()
