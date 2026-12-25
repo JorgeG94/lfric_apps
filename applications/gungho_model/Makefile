@@ -81,16 +81,8 @@ else
   $(error Unrecognised profile "$(PROFILE)". Must be one of full-debug, fast-debug or production)
 endif
 build: ALWAYS
-	$(call MESSAGE,========================================)
-	$(call MESSAGE,Importing internal dependencies...)
-	$(call MESSAGE,========================================)
-	$(Q)for SUBPROJECT in $(INTERNAL_DEPENDENCIES) ; do \
-	    $(MAKE) $(QUIET_ARG) -f $$SUBPROJECT/build/import.mk ; done
-	$(call MESSAGE,========================================)
-	$(call MESSAGE,Extracting $(PROJECT_NAME))
-	$(call MESSAGE,========================================)
-	$Q$(MAKE) $(QUIET_ARG) -f $(LFRIC_BUILD)/extract.mk \
-	          SOURCE_DIR=source
+	# The namelist loaders come first, because the optimisation script for GPUs
+	# looks up what kernels use from them.
 	$(call MESSAGE,========================================)
 	$(call MESSAGE,Extracting External Rose Metadata)
 	$(call MESSAGE,========================================)
@@ -102,6 +94,16 @@ build: ALWAYS
 	          PROJECT=gungho \
 	          SOURCE_DIR=source \
 	          META_FILE_DIR=$(META_FILE_DIR)
+	$(call MESSAGE,========================================)
+	$(call MESSAGE,Importing internal dependencies...)
+	$(call MESSAGE,========================================)
+	$(Q)for SUBPROJECT in $(INTERNAL_DEPENDENCIES) ; do \
+	    $(MAKE) $(QUIET_ARG) -f $$SUBPROJECT/build/import.mk ; done
+	$(call MESSAGE,========================================)
+	$(call MESSAGE,Extracting $(PROJECT_NAME))
+	$(call MESSAGE,========================================)
+	$Q$(MAKE) $(QUIET_ARG) -f $(LFRIC_BUILD)/extract.mk \
+	          SOURCE_DIR=source
 	$(call MESSAGE,========================================)
 	$(call MESSAGE,PSycloning $(PROJECT_NAME))
 	$(call MESSAGE,========================================)

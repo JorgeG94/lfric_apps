@@ -107,6 +107,14 @@ else
   $(error Unrecognised profile "$(PROFILE)". Must be one of full-debug, fast-debug or production)
 endif
 build: ALWAYS
+	# The namelist loaders come first, because the optimisation script for GPUs
+	# looks up what kernels use from them.
+	$(call MESSAGE,=========================================================)
+	$(call MESSAGE,Processing namelist loaders for $(PROJECT))
+	$(call MESSAGE,=========================================================)
+	$Q$(MAKE) $(QUIET_ARG) -f $(LFRIC_BUILD)/configuration.mk \
+	          SOURCE_DIR=source \
+	          META_FILE_DIR=$(META_FILE_DIR)
 	$(call MESSAGE,========================================)
 	$(call MESSAGE,Importing internal dependencies...)
 	$(call MESSAGE,========================================)
@@ -117,12 +125,6 @@ build: ALWAYS
 	$(call MESSAGE,==============================)
 	$Q$(MAKE) $(QUIET_ARG) -f $(LFRIC_BUILD)/extract.mk \
 	          SOURCE_DIR=source
-	$(call MESSAGE,=========================================================)
-	$(call MESSAGE,Processing namelist loaders for $(PROJECT))
-	$(call MESSAGE,=========================================================)
-	$Q$(MAKE) $(QUIET_ARG) -f $(LFRIC_BUILD)/configuration.mk \
-	          SOURCE_DIR=source \
-	          META_FILE_DIR=$(META_FILE_DIR)
 	$(call MESSAGE,==============================)
 	$(call MESSAGE,PSycloning $(PROJECT_NAME))
 	$(call MESSAGE,==============================)
