@@ -10,6 +10,7 @@
 module panel_edge_remap_alg_mod
 
   use constants_mod,                 only: i_def, l_def, r_tran
+  use device_data_mod,               only: loops_on_gpu
   use r_tran_field_mod,              only: r_tran_field_type
   use integer_field_mod,             only: integer_field_type
   use mesh_mod,                      only: mesh_type
@@ -136,29 +137,55 @@ contains
     call invoke_rtran_halo_exchange(field_for_x, depth=field_read_depth)
     call invoke_rtran_halo_exchange(field_for_y, depth=field_read_depth)
 
-    ! Psykal lite implementation necessary for a kernel that loops over halo
-    ! cells and also uses a stencil
-    call invoke_panel_edge_remap_kernel_type(remapped_in_x,                    &
-                                             remapped_in_y,                    &
-                                             field_for_x,                      &
-                                             cross_depth,                      &
-                                             field_for_y,                      &
-                                             cross_depth,                      &
-                                             panel_edge_weights_x,             &
-                                             panel_edge_weights_y,             &
-                                             panel_edge_indices_x,             &
-                                             panel_edge_indices_y,             &
-                                             panel_edge_dist,                  &
-                                             halo_mask_x,                      &
-                                             halo_mask_y,                      &
-                                             compute_all_halo,                 &
-                                             remap_depth,                      &
-                                             ndata,                            &
-                                             monotone,                         &
-                                             enforce_minvalue,                 &
-                                             minvalue,                         &
-                                             ffsl_depth                        &
-    )
+    if (loops_on_gpu) then
+      ! PSyclone 3.3 passes the depths of the stencil and of the loop in the
+      ! wrong order when a kernel has both. The script that puts loops on a GPU
+      ! corrects this, so only a build that uses it can take this path.
+      call invoke( panel_edge_remap_kernel_type(remapped_in_x,                 &
+                                                remapped_in_y,                 &
+                                                field_for_x,                   &
+                                                cross_depth,                   &
+                                                field_for_y,                   &
+                                                cross_depth,                   &
+                                                panel_edge_weights_x,          &
+                                                panel_edge_weights_y,          &
+                                                panel_edge_indices_x,          &
+                                                panel_edge_indices_y,          &
+                                                panel_edge_dist,               &
+                                                halo_mask_x,                   &
+                                                halo_mask_y,                   &
+                                                compute_all_halo,              &
+                                                remap_depth,                   &
+                                                ndata,                         &
+                                                monotone,                      &
+                                                enforce_minvalue,              &
+                                                minvalue,                      &
+                                                ffsl_depth) )
+    else
+      ! Psykal lite implementation necessary for a kernel that loops over halo
+      ! cells and also uses a stencil
+      call invoke_panel_edge_remap_kernel_type(remapped_in_x,                  &
+                                               remapped_in_y,                  &
+                                               field_for_x,                    &
+                                               cross_depth,                    &
+                                               field_for_y,                    &
+                                               cross_depth,                    &
+                                               panel_edge_weights_x,           &
+                                               panel_edge_weights_y,           &
+                                               panel_edge_indices_x,           &
+                                               panel_edge_indices_y,           &
+                                               panel_edge_dist,                &
+                                               halo_mask_x,                    &
+                                               halo_mask_y,                    &
+                                               compute_all_halo,               &
+                                               remap_depth,                    &
+                                               ndata,                          &
+                                               monotone,                       &
+                                               enforce_minvalue,               &
+                                               minvalue,                       &
+                                               ffsl_depth                      &
+      )
+    end if
 
     if ( LPROF ) call stop_timing( id, 'transport.panel_edge_remap' )
 
